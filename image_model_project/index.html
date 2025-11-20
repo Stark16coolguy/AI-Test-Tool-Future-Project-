@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Diagnostic Classifier</title>
+
+<!-- ====== SCIENTIFIC BLUE/PURPLE THEME ====== -->
+<style>
+    :root {
+        --primary: #4f46e5;   /* indigo */
+        --secondary: #6366f1; /* brighter indigo */
+        --accent: #8b5cf6;    /* purple */
+        --bg: #f4f6fb;
+        --text: #1f1f1f;
+        --panel-bg: #ffffff;
+        --shadow: rgba(0,0,0,0.1);
+        --radius: 10px;
+    }
+
+    body {
+        margin: 0;
+        padding: 0;
+        font-family: "Inter", system-ui, sans-serif;
+        background: var(--bg);
+        color: var(--text);
+    }
+
+    /* ===== Header ===== */
+    header {
+        background: linear-gradient(90deg, var(--primary), var(--accent));
+        padding: 24px;
+        text-align: center;
+        color: white;
+        box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+    }
+    header h1 {
+        margin: 0;
+        font-size: 32px;
+        font-weight: 600;
+    }
+    header p {
+        margin: 6px 0 0;
+        font-size: 15px;
+        opacity: 0.85;
+    }
+
+    /* ===== Layout ===== */
+    .container {
+        max-width: 1100px;
+        margin: 40px auto;
+        padding: 0 20px;
+    }
+
+    .panel {
+        background: var(--panel-bg);
+        padding: 20px;
+        border-radius: var(--radius);
+        box-shadow: 0 3px 8px var(--shadow);
+        margin-bottom: 28px;
+    }
+
+    .panel h2 {
+        margin-top: 0;
+        font-size: 20px;
+        color: var(--primary);
+        border-bottom: 2px solid var(--secondary);
+        padding-bottom: 6px;
+        margin-bottom: 16px;
+    }
+
+    /* ===== Controls ===== */
+    #controls {
+        display: flex;
+        gap: 16px;
+        flex-wrap: wrap;
+        align-items: center;
+    }
+
+    button, .file-label {
+        background: var(--primary);
+        color: white;
+        border: none;
+        padding: 10px 18px;
+        border-radius: var(--radius);
+        font-size: 15px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: 0.2s;
+    }
+
+    button:hover, .file-label:hover {
+        background: var(--secondary);
+    }
+
+    input[type="file"] { display: none; }
+    #status { font-size: 14px; font-weight: 500; color: #444; }
+
+    /* ===== Webcam Panel ===== */
+    #webcam-container {
+        margin-top: 16px;
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        background: #fafafa;
+        border-radius: var(--radius);
+        border: 1px solid #ddd;
+        min-height: 380px;
+        padding: 12px;
+    }
+
+    video, canvas {
+        max-width: 100%;
+        border-radius: var(--radius);
+    }
+
+    /* ===== Confidence Bars ===== */
+    .conf-label {
+        font-size: 14px;
+        font-weight: 600;
+        margin-bottom: 2px;
+        color: #111;
+    }
+
+    .conf-bar-container {
+        width: 100%;
+        background: #e5e7eb;
+        height: 10px;
+        border-radius: 6px;
+        overflow: hidden;
+        margin-bottom: 6px;
+    }
+
+    .conf-bar {
+        height: 100%;
+        width: 0%;
+        background: #4f46e5;
+        transition: width 0.4s ease;
+    }
+
+    .conf-value {
+        font-size: 12px;
+        color: #444;
+        margin-bottom: 10px;
+    }
+
+    /* ===== Uploaded Images ===== */
+    #uploaded-images {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 16px;
+        margin-top: 10px;
+    }
+
+    .upload-card {
+        background: #fff;
+        border-radius: var(--radius);
+        box-shadow: 0 2px 6px var(--shadow);
+        padding: 12px;
+        width: 200px;
+        text-align: center;
+    }
+
+    .upload-card img {
+        width: 180px;
+        height: 180px;
+        object-fit: contain;
+        border-radius: 6px;
+    }
+
+</style>
+</head>
+
+<body>
+
+<header>
+    <h1>AI Diagnostic Classifier</h1>
+    <p>A scientific machine learning tool for real-time and image-based disease detection.</p>
+</header>
+
+<div class="container">
+
+    <!-- === Controls Panel === -->
+    <div class="panel">
+        <h2>Analysis Controls</h2>
+
+        <div id="controls">
+            <button id="start-webcam">Start Webcam</button>
+            <label class="file-label" for="file-input">Upload Images</label>
+            <input id="file-input" type="file" accept="image/*" multiple>
+            <span id="status">Model not loaded</span>
+        </div>
+    </div>
+
+    <!-- === Webcam Panel === -->
+    <div class="panel">
+        <h2>Live Webcam Diagnostic</h2>
+        <div id="webcam-container"></div>
+        <div id="label-container"></div>
+    </div>
+
+    <!-- === Upload Panel === -->
+    <div class="panel">
+        <h2>Uploaded Image Analysis</h2>
+        <div id="uploaded-images"></div>
+    </div>
+</div>
+
+<!-- === JS LIBRARIES (CORRECT VERSIONS) === -->
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@latest"></script>
+<script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@0.8/dist/teachablemachine-image.min.js"></script>
+
+<!-- === MAIN SCRIPT === -->
+<script>
+/* -------------------------
+    MODEL SETUP
+--------------------------*/
+const URL = "./my_model/";
+let model, maxPredictions, labelContainer;
+
+let videoEl = null, canvasEl = null, stream = null;
+let webcamRunning = false, rafId = null;
+
+const startButton = document.getElementById("start-webcam");
+const fileInput = document.getElementById("file-input");
+const uploadedImagesDiv = document.getElementById("uploaded-images");
+const statusDiv = document.getElementById("status");
+
+
+async function loadModel() {
+    statusDiv.innerText = "Loading model...";
+    model = await tmImage.load(URL + "model.json", URL + "metadata.json");
+    maxPredictions = model.getTotalClasses();
+
+    labelContainer = document.getElementById("label-container");
+    labelContainer.innerHTML = "";
+
+    for (let i = 0; i < maxPredictions; i++) {
+        labelContainer.appendChild(document.createElement("div"));
+    }
+
+    statusDiv.innerText = "Model loaded";
+}
+
+
+/* -------------------------
+    START / STOP WEBCAM
+--------------------------*/
+startButton.addEventListener("click", async () => {
+
+    if (!model) await loadModel();
+
+    if (webcamRunning) {
+        stopWebcam();
+        return;
+    }
+
+    startButton.innerText = "Stop Webcam";
+    statusDiv.innerText = "Starting webcam...";
+
+    try {
+        stream = await navigator.mediaDevices.getUserMedia({
+            video: { width: 640, height: 480, facingMode: "user" }
+        });
+
+        if (!videoEl) {
+            videoEl = document.createElement("video");
+            videoEl.setAttribute("playsinline", "");
+            videoEl.autoplay = true;
+        }
+
+        videoEl.srcObject = stream;
+        await videoEl.play();
+
+        if (!canvasEl) canvasEl = document.createElement("canvas");
+
+        const container = document.getElementById("webcam-container");
+        container.innerHTML = "";
+        container.appendChild(canvasEl);
+
+        webcamRunning = true;
+        statusDiv.innerText = "Webcam running";
+
+        loop();
+
+    } catch (err) {
+        console.error("Webcam Error:", err);
+        statusDiv.innerText = "Webcam error";
+        startButton.innerText = "Start Webcam";
+    }
+});
+
+function stopWebcam() {
+    webcamRunning = false;
+    if (rafId) cancelAnimationFrame(rafId);
+    if (stream) stream.getTracks().forEach(t => t.stop());
+    document.getElementById("webcam-container").innerHTML = "";
+    startButton.innerText = "Start Webcam";
+}
+
+
+/* -------------------------
+       WEBCAM LOOP
+--------------------------*/
+async function loop() {
+    if (!webcamRunning || videoEl.readyState < 2) {
+        rafId = requestAnimationFrame(loop);
+        return;
+    }
+
+    canvasEl.width = videoEl.videoWidth;
+    canvasEl.height = videoEl.videoHeight;
+
+    const ctx = canvasEl.getContext("2d");
+    ctx.drawImage(videoEl, 0, 0);
+
+    try {
+        const prediction = await model.predict(canvasEl);
+
+        for (let i = 0; i < maxPredictions; i++) {
+            const prob = (prediction[i].probability * 100).toFixed(1);
+
+            labelContainer.childNodes[i].innerHTML = `
+                <div class="conf-label">${prediction[i].className}</div>
+                <div class="conf-bar-container">
+                    <div class="conf-bar" style="width:${prob}%;"></div>
+                </div>
+                <div class="conf-value">${prob}%</div>
+            `;
+        }
+    } catch (e) {
+        console.error(e);
+    }
+
+    rafId = requestAnimationFrame(loop);
+}
+
+
+/* -------------------------
+    UPLOADED IMAGE PREDICTION
+--------------------------*/
+fileInput.addEventListener("change", async (event) => {
+
+    if (!model) await loadModel();
+
+    uploadedImagesDiv.innerHTML = "";
+    const files = [...event.target.files];
+
+    for (const file of files) {
+        const reader = new FileReader();
+
+        reader.onload = () => {
+            const img = new Image();
+            img.src = reader.result;
+
+            img.onload = async () => {
+                const card = document.createElement("div");
+                card.className = "upload-card";
+
+                const preview = document.createElement("img");
+                preview.src = img.src;
+                card.appendChild(preview);
+
+                const results = document.createElement("div");
+                card.appendChild(results);
+
+                uploadedImagesDiv.appendChild(card);
+
+                const preds = await model.predict(preview);
+                preds.sort((a, b) => b.probability - a.probability);
+
+                results.innerHTML = preds
+                    .slice(0, 3)
+                    .map(p => {
+                        const prob = (p.probability * 100).toFixed(1);
+                        return `
+                        <div class="conf-label">${p.className}</div>
+                        <div class="conf-bar-container">
+                            <div class="conf-bar" style="width:${prob}%;"></div>
+                        </div>
+                        <div class="conf-value">${prob}%</div>
+                        `;
+                    })
+                    .join("");
+            };
+        };
+
+        reader.readAsDataURL(file);
+    }
+});
+
+
+/* -------------------------
+   AUTO LOAD MODEL ON START
+--------------------------*/
+loadModel();
+
+</script>
+
+</body>
+</html>
